@@ -21,10 +21,11 @@ namespace {ModuleNamespace}.Domain.Migrations
             Create.Table("{Prefix}_{WorkflowName}Workflows")
                 .WithIdAsGuid()
                 .WithFullAuditColumns()
-                .WithForeignKeyColumn("ModelId", "{ModelTableName}");
+                .WithForeignKeyColumn("ModelId", "{ModelTableName}").Nullable();
 
             Create.Table("{Prefix}_{WorkflowName}WorkflowDefinitions")
-                .WithIdAsGuid();
+                .WithIdAsGuid()
+                .WithFullAuditColumns();
 
             Create.ForeignKey("fk_{Prefix}_{WorkflowName}WorkflowDefinitions_config_item")
                 .FromTable("{Prefix}_{WorkflowName}WorkflowDefinitions")
@@ -41,6 +42,8 @@ namespace {ModuleNamespace}.Domain.Migrations
 
         public override void Down()
         {
+            Delete.ForeignKey("fk_{Prefix}_{WorkflowName}Workflows_wf_inst").OnTable("{Prefix}_{WorkflowName}Workflows");
+            Delete.ForeignKey("fk_{Prefix}_{WorkflowName}WorkflowDefinitions_config_item").OnTable("{Prefix}_{WorkflowName}WorkflowDefinitions");
             Delete.Table("{Prefix}_{WorkflowName}WorkflowDefinitions");
             Delete.Table("{Prefix}_{WorkflowName}Workflows");
         }
@@ -49,11 +52,22 @@ namespace {ModuleNamespace}.Domain.Migrations
 ```
 
 **Rules:**
-- `.WithFullAuditColumns()` on Instance table only, NOT on Definition table
-- Definition table only needs `.WithIdAsGuid()`
+- Both Instance and Definition tables use `.WithFullAuditColumns()`
 - Both tables MUST have FKs to the `workflow` schema
 - FK naming: `fk_{Prefix}_{Name}Workflows_wf_inst` and `fk_{Prefix}_{Name}WorkflowDefinitions_config_item`
-- Module prefixes: `SaGov_`, `Leave_`, `Pmds_`, `Hcm_`
+- Module prefixes: `SaGov_`, `Leave_`, `Pmds_`, `Hcm_`, `LB_`
+
+**With multiple FK columns** (when the workflow instance references more than one entity — e.g. PartOf + Model):
+
+```csharp
+Create.Table("{Prefix}_{WorkflowName}Workflows")
+    .WithIdAsGuid()
+    .WithFullAuditColumns()
+    .WithForeignKeyColumn("PartOfId", "{OwnerTableName}").Nullable()
+    .WithForeignKeyColumn("ModelId", "{ModelTableName}").Nullable();
+```
+
+Chain additional `.WithForeignKeyColumn(...)` calls for each FK. Mark all nullable unless the relationship is mandatory at creation time.
 
 ## (b) Instance with extra columns
 
@@ -113,7 +127,8 @@ public class M{YYYYMMDDHHmmss} : Migration
             .WithForeignKeyColumn("ModelId", "{ModelTableName}");
 
         Create.Table("{Prefix}_{AppWorkflowName}WorkflowDefinitions")
-            .WithIdAsGuid();
+            .WithIdAsGuid()
+            .WithFullAuditColumns();
 
         Create.ForeignKey("fk_{Prefix}_{AppWorkflowName}WorkflowDefinitions_config_item")
             .FromTable("{Prefix}_{AppWorkflowName}WorkflowDefinitions")
@@ -137,7 +152,8 @@ public class M{YYYYMMDDHHmmss} : Migration
             .WithForeignKeyColumn("ModelId", "{ModelTableName}");
 
         Create.Table("{Prefix}_{CancelWorkflowName}WorkflowDefinitions")
-            .WithIdAsGuid();
+            .WithIdAsGuid()
+            .WithFullAuditColumns();
 
         Create.ForeignKey("fk_{Prefix}_{CancelWorkflowName}WorkflowDefinitions_config_item")
             .FromTable("{Prefix}_{CancelWorkflowName}WorkflowDefinitions")
@@ -154,6 +170,10 @@ public class M{YYYYMMDDHHmmss} : Migration
 
     public override void Down()
     {
+        Delete.ForeignKey("fk_{Prefix}_{CancelWorkflowName}Workflows_wf_inst").OnTable("{Prefix}_{CancelWorkflowName}Workflows");
+        Delete.ForeignKey("fk_{Prefix}_{CancelWorkflowName}WorkflowDefinitions_config_item").OnTable("{Prefix}_{CancelWorkflowName}WorkflowDefinitions");
+        Delete.ForeignKey("fk_{Prefix}_{AppWorkflowName}Workflows_wf_inst").OnTable("{Prefix}_{AppWorkflowName}Workflows");
+        Delete.ForeignKey("fk_{Prefix}_{AppWorkflowName}WorkflowDefinitions_config_item").OnTable("{Prefix}_{AppWorkflowName}WorkflowDefinitions");
         Delete.Table("{Prefix}_{CancelWorkflowName}WorkflowDefinitions");
         Delete.Table("{Prefix}_{CancelWorkflowName}Workflows");
         Delete.Table("{Prefix}_{AppWorkflowName}WorkflowDefinitions");
@@ -181,6 +201,26 @@ namespace {ModuleNamespace}.Domain.Migrations
     }
 }
 ```
+
+**With conditional column existence check** (safe to re-run; guards against duplicate additions when migrations may have been applied manually or out of order):
+
+```csharp
+[Migration({YYYYMMDDHHmmss})]
+public class M{YYYYMMDDHHmmss} : OneWayMigration
+{
+    public override void Up()
+    {
+        if (!Schema.Table("{Prefix}_{WorkflowName}Workflows").Column("{FirstColumnId}").Exists())
+        {
+            Alter.Table("{Prefix}_{WorkflowName}Workflows")
+                .AddForeignKeyColumn("{FirstColumnId}", "{FirstRefTable}").Nullable()
+                .AddForeignKeyColumn("{SecondColumnId}", "{SecondRefTable}").Nullable();
+        }
+    }
+}
+```
+
+Check only the **first** column being added — if it already exists the entire block is skipped. Use this pattern when adding multiple FK columns in a single follow-up migration.
 
 ## Column type mapping
 
